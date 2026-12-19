@@ -1,0 +1,185 @@
+{
+  "name": "Invoice – Weekly Summary",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "a82cf328-3dc8-4b90-bb7b-e3d341c2d94c",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "invoices"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "83d43358-51bf-4df1-a702-f4c3f5ea99b1",
+      "name": "Get invoices"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "workflow_errors"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "id": "4b23c01c-3343-47b5-9ef2-2d6645982414",
+      "name": "Get errors",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;\nconst recent = r => r.createdAt && new Date(r.createdAt).getTime() >= weekAgo;\n\nconst invoices = $('Get invoices').all().map(i => i.json).filter(recent);\nconst errors = $('Get errors').all().map(i => i.json).filter(r => r.message && recent(r));\n\nconst approved = invoices.filter(r => r.status === 'approved');\nconst rejected = invoices.filter(r => r.status === 'rejected');\nconst flagged  = invoices.filter(r => r.issues && r.issues.length > 0);\n\nconst bySupplier = {};\nfor (const r of approved) {\n  bySupplier[r.supplier_name] = (bySupplier[r.supplier_name] || 0) + (Number(r.total) || 0);\n}\n\nreturn [{ json: {\n  processed: invoices.length,\n  approved: approved.length,\n  rejected: rejected.length,\n  flagged: flagged.length,\n  failed_runs: errors.length,\n  approved_total_aed: approved.reduce((s, r) => s + (Number(r.total) || 0), 0).toFixed(2),\n  by_supplier: bySupplier\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "f5d870fd-0fd9-49b2-82e0-dc9b976fe83f",
+      "name": "Weekly metrics"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a 3-line weekly summary for a finance team from these invoice metrics.\nPlain English, no greetings. Mention the approved total, anything flagged or failed, and the top supplier.\n\nMetrics: {{ JSON.stringify($json) }}",
+        "messages": {
+          "messageValues": []
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        896,
+        0
+      ],
+      "id": "ea21ddb7-dd59-4081-a7f0-18150aace852",
+      "name": "Basic LLM Chain",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        832,
+        208
+      ],
+      "id": "e9c1f895-3590-4637-88eb-eb739441c5f0",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get invoices": {
+      "main": [
+        [
+          {
+            "node": "Get errors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get errors": {
+      "main": [
+        [
+          {
+            "node": "Weekly metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly metrics": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "pinData": {},
+  "tags": []
+}

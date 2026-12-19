@@ -1,0 +1,4 @@
+# Personal notes, kept off GitHub
+*.private.md
+.DS_Store
+.env

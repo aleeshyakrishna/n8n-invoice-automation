@@ -1,0 +1,666 @@
+{
+  "name": "Invoice Extraction & Approval",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Upload supplier invoice",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Invoice PDF",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": ".pdf",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        0
+      ],
+      "id": "3521d6f8-bcdc-48ee-b5c6-2928b0c377d8",
+      "name": "On form submission1",
+      "webhookId": "44d0d389-a905-4687-ba00-b78f4826ef29"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "Invoice_PDF",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "2a08fae1-acfb-4756-a97b-b966d18f6df8",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You extract data from supplier invoices.\nReturn ONLY the requested fields. Use null when a field is not present in the text.\nDo not guess. Dates as YYYY-MM-DD. Numbers without commas or currency.\n\nInvoice text:\n{{ $json.text }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": []
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        672,
+        0
+      ],
+      "id": "8184cd17-b064-429d-bcfc-dbb20dc5c3bc",
+      "name": "Basic LLM Chain",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        560,
+        208
+      ],
+      "id": "24d0635e-9e12-4472-ae38-c42f5ee5c8a2",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"supplier_name\":  { \"type\": [\"string\", \"null\"] },\n    \"supplier_trn\":   { \"type\": [\"string\", \"null\"] },\n    \"invoice_number\": { \"type\": [\"string\", \"null\"] },\n    \"invoice_date\":   { \"type\": [\"string\", \"null\"], \"description\": \"YYYY-MM-DD\" },\n    \"currency\":       { \"type\": [\"string\", \"null\"] },\n    \"subtotal\":       { \"type\": [\"number\", \"null\"] },\n    \"vat_amount\":     { \"type\": [\"number\", \"null\"] },\n    \"total\":          { \"type\": [\"number\", \"null\"] }\n  },\n  \"required\": [\"supplier_name\", \"supplier_trn\", \"invoice_number\", \"invoice_date\", \"currency\", \"subtotal\", \"vat_amount\", \"total\"]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        800,
+        208
+      ],
+      "id": "e8f5d8ba-ceef-4b25-b872-5ac6429f30dc",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "invoices"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "invoice_number",
+              "keyValue": "={{ $json.invoice_number }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1264,
+        0
+      ],
+      "id": "bd2c5d79-6c47-4d42-800d-8d03acaa2685",
+      "name": "Find existing invoice",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const inv = $('Validate invoice').first().json;\nconst found = $input.all().some(i => i.json && i.json.invoice_number);\n\nconst issues = [...inv.issues];\nif (found) issues.push('Duplicate invoice number (already in log)');\n\nreturn [{\n  json: {\n    ...inv,\n    issues,\n    status: issues.length ? 'needs_review' : 'ok'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1488,
+        0
+      ],
+      "id": "d27e91a8-7e79-4434-8dc3-da09c3a7c005",
+      "name": "Add duplicate flag"
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json.output;\nconst issues = [];\n\nif (!d.invoice_number) issues.push('Missing invoice number');\nif (!d.supplier_trn) issues.push('Missing supplier TRN');\nif (d.vat_amount === null || d.vat_amount === 0) issues.push('No VAT on invoice');\n\nif (d.subtotal != null && d.vat_amount != null && d.total != null) {\n  const diff = Math.abs(d.subtotal + d.vat_amount - d.total);\n  if (diff > 0.05) issues.push(`Totals do not add up (difference ${diff.toFixed(2)})`);\n}\n\nreturn [{\n  json: {\n    ...d,\n    issues,\n    status: issues.length ? 'needs_review' : 'ok'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        0
+      ],
+      "id": "462b5804-3571-43c7-a802-516ae6fc635a",
+      "name": "Validate invoice"
+    },
+    {
+      "parameters": {
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve"
+                  },
+                  {
+                    "option": "Reject"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Comment",
+              "fieldType": "textarea"
+            }
+          ]
+        },
+        "options": {
+          "formTitle": "Review invoice",
+          "formDescription": "=Supplier: {{ $json.supplier_name }}\nTRN: {{ $json.supplier_trn || 'MISSING' }}\nInvoice: {{ $json.invoice_number }}  |  Date: {{ $json.invoice_date }}\nSubtotal: {{ $json.subtotal }}  |  VAT: {{ $json.vat_amount ?? 'MISSING' }}  |  Total: {{ $json.total }} {{ $json.currency }}\nStatus: {{ $json.status }}\nIssues: {{ $json.issues.length ? $json.issues.join(', ') : 'none' }}"
+        }
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        1712,
+        0
+      ],
+      "id": "0344bad6-eeed-4bd9-8746-6ce1c96f700f",
+      "name": "Review invoice",
+      "webhookId": "7aa04ed3-9fe4-47a3-8514-94f55d94573d"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "f3b85634-d8e5-4bbd-bea2-a23f1c519f15",
+              "leftValue": "={{ $json.Decision }}",
+              "rightValue": "Approve",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1904,
+        -16
+      ],
+      "id": "63eb6453-ea8b-4e08-b0ed-20f7bc12c4f8",
+      "name": "Approved?"
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_number": "={{ $('Add duplicate flag').item.json.invoice_number }}",
+            "supplier_name": "=\t{{ $('Add duplicate flag').item.json.supplier_name }}",
+            "supplier_trn": "={{ $('Add duplicate flag').item.json.supplier_trn }}",
+            "invoice_date": "={{ $('Add duplicate flag').item.json.invoice_date }}",
+            "vat_amount": "={{ $('Add duplicate flag').item.json.vat_amount }}",
+            "status": "=approved",
+            "issues": "={{ $('Add duplicate flag').item.json.issues.join('; ') }}",
+            "comment": "={{ $('Review invoice').item.json.Comment }}",
+            "total": "={{ $('Add duplicate flag').item.json.total }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_name",
+              "displayName": "supplier_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_trn",
+              "displayName": "supplier_trn",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "vat_amount",
+              "displayName": "vat_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "issues",
+              "displayName": "issues",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "comment",
+              "displayName": "comment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total",
+              "displayName": "total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2128,
+        -112
+      ],
+      "id": "249ada93-b2fe-46dd-aa67-2cde62b2b206",
+      "name": "Save approved"
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_number": "={{ $('Add duplicate flag').item.json.invoice_number }}",
+            "supplier_name": "={{ $('Add duplicate flag').item.json.supplier_name }}",
+            "supplier_trn": "={{ $('Add duplicate flag').item.json.supplier_trn }}",
+            "invoice_date": "={{ $('Add duplicate flag').item.json.invoice_date }}",
+            "vat_amount": "={{ $('Add duplicate flag').item.json.vat_amount }}",
+            "status": "rejected",
+            "issues": "={{ $('Add duplicate flag').item.json.issues.join('; ') }}",
+            "comment": "={{ $('Review invoice').item.json.Comment }}",
+            "total": "={{ $('Add duplicate flag').item.json.total }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_name",
+              "displayName": "supplier_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_trn",
+              "displayName": "supplier_trn",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "vat_amount",
+              "displayName": "vat_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "issues",
+              "displayName": "issues",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "comment",
+              "displayName": "comment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total",
+              "displayName": "total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2128,
+        80
+      ],
+      "id": "1036d0ec-13fe-49d0-aaec-5836120a3da1",
+      "name": "Save rejected"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Done – approved",
+        "completionMessage": "Saved ✔ Invoice approved and logged.",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        2352,
+        -112
+      ],
+      "id": "956fea57-bf06-49aa-afc2-2894dfad5007",
+      "name": "Done – approved",
+      "webhookId": "7a8e479d-3361-4f2a-8e9b-cb562b90acae"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Done – rejected.",
+        "completionMessage": "Saved ✔ Invoice rejected and logged.",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        2352,
+        80
+      ],
+      "id": "a1a39952-07e6-48ee-aa7c-11cfb49d0112",
+      "name": "Done - rejected",
+      "webhookId": "ff523509-bb5a-484e-87db-67de6e2ff4a4"
+    }
+  ],
+  "connections": {
+    "On form submission1": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Validate invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find existing invoice": {
+      "main": [
+        [
+          {
+            "node": "Add duplicate flag",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate invoice": {
+      "main": [
+        [
+          {
+            "node": "Find existing invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add duplicate flag": {
+      "main": [
+        [
+          {
+            "node": "Review invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review invoice": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Save approved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save approved": {
+      "main": [
+        [
+          {
+            "node": "Done – approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save rejected": {
+      "main": [
+        [
+          {
+            "node": "Done - rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "pinData": {},
+  "tags": []
+}
