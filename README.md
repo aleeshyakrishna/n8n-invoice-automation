@@ -21,6 +21,20 @@ flowchart LR
     X[Any failed run] --> Y[(Error log)]
 ```
 
+## Screenshots
+
+**Gmail workflow (v2)**: from the incoming invoice email to the approved / rejected log.
+
+![Invoice Automation – Gmail workflow in n8n](docs/images/01-gmail-workflow.png)
+
+**Approval email**: the reviewer approves or declines with one click (human in the loop).
+
+![Approval email with Approve and Decline buttons](docs/images/02-approval-email.png)
+
+**Invoice log**: every decision is saved to Google Sheets (and an n8n data table).
+
+![Invoice Log in Google Sheets](docs/images/03-invoice-log.png)
+
 ## Workflows
 
 | File | Workflow | What it does |
